@@ -14,10 +14,11 @@ COPY package.json package-lock.json ./
 RUN npm install
 COPY prisma ./prisma
 RUN ./node_modules/.bin/prisma generate
+COPY prisma.config.js ./
 COPY src ./src
 RUN mkdir -p /data/evidence \
     && chown -R node:node /app /data/evidence
 
 USER node
 EXPOSE 3000
-CMD ["node", "src/server.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node prisma/seed.js && exec node src/server.js"]
