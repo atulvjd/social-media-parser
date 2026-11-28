@@ -8,7 +8,7 @@ const fullName = z.string().trim().min(1).max(150);
 const createUserSchema = z.strictObject({
   email: z.string().trim().max(255).pipe(z.email()),
   fullName,
-  role: z.enum(['examiner', 'reviewer']),
+  role: z.enum(['admin', 'examiner', 'reviewer']),
   password: z.string().min(1).refine(value => Buffer.byteLength(value, 'utf8') <= 72),
 });
 
@@ -28,7 +28,7 @@ async function createUser(req, res) {
   const input = createUserSchema.safeParse(req.body);
   if (!input.success) {
     return res.status(400).json({
-      message: 'Provide an email, full name, examiner or reviewer role, and password of 1 to 72 bytes.',
+      message: 'Provide an email, full name, admin, examiner or reviewer role, and password of 1 to 72 bytes.',
     });
   }
 

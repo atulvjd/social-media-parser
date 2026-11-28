@@ -22,7 +22,9 @@ export default function CreateUser({ token, onCreated }) {
     try {
       const user = await createUser(token, { fullName: fullName.trim(), email: email.trim(), password, role });
       onCreated(user);
-      setMessage(`${user.fullName} created as ${user.role}. You can now assign this user below.`);
+      setMessage(user.role === 'admin'
+        ? `${user.fullName} created as admin with access to all cases.`
+        : `${user.fullName} created as ${user.role}. You can now assign this user below.`);
       setFullName('');
       setEmail('');
       setPassword('');
@@ -51,7 +53,9 @@ export default function CreateUser({ token, onCreated }) {
           <select id="new-user-role" value={role} onChange={event => setRole(event.target.value)}>
             <option value="examiner">Examiner</option>
             <option value="reviewer">Reviewer</option>
+            <option value="admin">Admin</option>
           </select>
+          {role === 'admin' && <p className="muted">Admins can access all cases and manage users.</p>}
           <button type="submit">{saving ? 'Creating…' : 'Create user'}</button>
         </fieldset>
         {error && <p className="error" role="alert">{error}</p>}
