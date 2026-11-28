@@ -603,9 +603,26 @@ test('PostgreSQL audit trail and API', {
         })).session;
         await ok('POST', '/api/panchnamas/' + pan.id + '/witnesses', 'examiner', { fullName: 'Fictional Witness' });
         const bytes = fs.readFileSync(path.join(__dirname, 'fixtures/ocr-sample.png'));
-        const uploaded = await fetch(origin + `/api/sessions/${session.id}/screenshots?sectionId=${sectionId}&sequenceNo=1`, {
-          method: 'POST', headers: { Authorization: 'Bearer ' + tokens.examiner, 'Content-Type': 'image/png' }, body: bytes,
-        });
+        // Hosted storage can take longer than Prisma's default five seconds.
+        const collectionPrototype = mongoose.mongo.Collection.prototype;
+        const originalCreateIndex = collectionPrototype.createIndex;
+        let delayed = false;
+        collectionPrototype.createIndex = async function (...args) {
+          if (this.collectionName === 'evidence.files' && !delayed) {
+            delayed = true;
+            await new Promise(resolve => setTimeout(resolve, 5500));
+          }
+          return originalCreateIndex.apply(this, args);
+        };
+        let uploaded;
+        try {
+          uploaded = await fetch(origin + `/api/sessions/${session.id}/screenshots?sectionId=${sectionId}&sequenceNo=1`, {
+            method: 'POST', headers: { Authorization: 'Bearer ' + tokens.examiner, 'Content-Type': 'image/png' }, body: bytes,
+          });
+        } finally {
+          collectionPrototype.createIndex = originalCreateIndex;
+        }
+        assert.equal(delayed, true);
         assert.equal(uploaded.status, 201);
         const { screenshot } = await uploaded.json();
         assert.match((await prisma.screenshot.findUnique({ where: { id: screenshot.id } })).filePath, /^mongodb:/);

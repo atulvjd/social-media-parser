@@ -81,6 +81,12 @@ app.use((error, req, res, next) => {
   if (error.type === 'entity.parse.failed') {
     return res.status(400).json({ message: 'Request body must be valid JSON.' });
   }
+  // Only fixed diagnostic fields: never log request bodies, URLs or error messages.
+  console.error('API request failed', {
+    method: req.method,
+    route: req.route?.path || 'unknown',
+    code: /^P\d{4}$/.test(error.code || '') ? error.code : 'UNEXPECTED',
+  });
   return res.status(500).json({ message: 'Unexpected server error.' });
 });
 

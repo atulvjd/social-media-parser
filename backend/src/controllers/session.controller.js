@@ -286,10 +286,13 @@ async function uploadScreenshot(req, res) {
       });
       await writeEvidence(filePath, bytes, 'image/png');
       return { screenshot };
-    });
+    }, { timeout: 60000, maxWait: 10000 });
   } catch (error) {
     if (error.code === 'P2002') {
       return res.status(409).json({ message: 'This screenshot sequence number is already in use.' });
+    }
+    if (error.code === 'P2028' || error.code === 'P2024') {
+      return res.status(503).json({ message: 'Screenshot storage timed out. Refresh screenshots before retrying the upload.' });
     }
     throw error;
   }
