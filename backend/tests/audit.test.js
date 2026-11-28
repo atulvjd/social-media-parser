@@ -96,6 +96,21 @@ test('PostgreSQL audit trail and API', {
       }
     });
 
+    await t.test('only administrators can create another administrator', async () => {
+      const body = { email: 'second-admin@example.test', fullName: 'Second Admin', role: 'admin', password };
+      for (const role of [null, 'examiner', 'reviewer']) {
+        assert.equal((await request('POST', '/api/users', role, body)).status, role ? 403 : 401);
+      }
+      const created = await ok('POST', '/api/users', 'admin', body);
+      assert.equal(created.user.role, 'admin');
+      assert.equal(created.user.passwordHash, undefined);
+      const login = await ok('POST', '/api/auth/login', null, { email: body.email, password });
+      const response = await fetch(origin + '/api/users', { headers: { Authorization: 'Bearer ' + login.accessToken } });
+      assert.equal(response.status, 200);
+      const event = await prisma.auditLog.findFirst({ where: { entityType: 'user', entityId: created.user.id } });
+      assert.equal(event.userId, users.admin.id);
+    });
+
     let caseId, sessionId, platformId, sectionId, panchnamaId;
     await t.test('all existing record and capture writes carry the authenticated actor', async () => {
       const start = await prisma.auditLog.count();
@@ -569,6 +584,55 @@ test('PostgreSQL audit trail and API', {
       }
     });
 
+
+    await t.test('GridFS screenshot, OCR, approved PDF and authorization through the API', {
+      skip: !process.env.TEST_MONGO_URI && 'Set TEST_MONGO_URI for persistent evidence tests.',
+    }, async () => {
+      const mongoose = require('mongoose');
+      const fs = require('node:fs');
+      const previous = process.env.EVIDENCE_STORAGE;
+      try {
+        await mongoose.connect(process.env.TEST_MONGO_URI, { dbName: 'gridfs_api_' + randomUUID().replaceAll('-', '') });
+        process.env.EVIDENCE_STORAGE = 'mongodb';
+        const pan = (await ok('POST', '/api/cases/' + caseId + '/panchnamas', 'examiner', {
+          panchnamaNo: 'GRIDFS-TRAINING', authorityRef: 'Fictional authority', location: 'Training room', heldAt: '2026-11-20T05:00:00Z',
+        })).panchnama;
+        const source = await prisma.captureSession.findUnique({ where: { id: sessionId } });
+        const session = (await ok('POST', '/api/panchnamas/' + pan.id + '/sessions', 'examiner', {
+          accountId: source.accountId, deviceType: 'macos', toolVersion: 'test',
+        })).session;
+        await ok('POST', '/api/panchnamas/' + pan.id + '/witnesses', 'examiner', { fullName: 'Fictional Witness' });
+        const bytes = fs.readFileSync(path.join(__dirname, 'fixtures/ocr-sample.png'));
+        const uploaded = await fetch(origin + `/api/sessions/${session.id}/screenshots?sectionId=${sectionId}&sequenceNo=1`, {
+          method: 'POST', headers: { Authorization: 'Bearer ' + tokens.examiner, 'Content-Type': 'image/png' }, body: bytes,
+        });
+        assert.equal(uploaded.status, 201);
+        const { screenshot } = await uploaded.json();
+        assert.match((await prisma.screenshot.findUnique({ where: { id: screenshot.id } })).filePath, /^mongodb:/);
+        const screenshotFile = origin + `/api/screenshots/${screenshot.id}/file`;
+        assert.equal((await fetch(screenshotFile)).status, 401);
+        assert.deepEqual(Buffer.from(await (await fetch(screenshotFile, { headers: { Authorization: 'Bearer ' + tokens.examiner } })).arrayBuffer()), bytes);
+        const parsed = await ok('POST', `/api/screenshots/${screenshot.id}/parse`, 'examiner');
+        assert.match(parsed.artifact.text, /TRAINING\s+EVIDENCE/);
+        await ok('PATCH', `/api/sessions/${session.id}/sections/${sectionId}`, 'examiner', { status: 'captured' });
+        await ok('PATCH', `/api/sessions/${session.id}`, 'examiner', { status: 'completed' });
+        const report = (await ok('POST', `/api/panchnamas/${pan.id}/reports`, 'examiner')).report;
+        assert.match((await prisma.report.findUnique({ where: { id: report.id } })).filePath, /^mongodb:/);
+        assert.equal((await request('POST', `/api/reports/${report.id}/print-requests`, 'examiner')).status, 409);
+        await ok('POST', `/api/reports/${report.id}/approve`, 'reviewer');
+        await ok('POST', `/api/reports/${report.id}/print-requests`, 'examiner');
+        const downloaded = await fetch(origin + `/api/reports/${report.id}/file`, { headers: { Authorization: 'Bearer ' + tokens.reviewer } });
+        assert.equal(downloaded.status, 200);
+        const pdf = Buffer.from(await downloaded.arrayBuffer());
+        assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+        assert.equal(createHash('sha256').update(pdf).digest('hex'), report.sha256Hash);
+        assert.equal((await verify()).valid, true);
+      } finally {
+        if (previous === undefined) delete process.env.EVIDENCE_STORAGE; else process.env.EVIDENCE_STORAGE = previous;
+        if (mongoose.connection.readyState === 1) await mongoose.connection.dropDatabase();
+        await mongoose.disconnect();
+      }
+    });
 
     await t.test('macOS client upload, verified file round trip, permissions and audit chain', async () => {
       const fs = require('node:fs');

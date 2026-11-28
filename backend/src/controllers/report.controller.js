@@ -6,7 +6,7 @@ const { withAuditActor } = require('../services/audit');
 const prisma = require('../config/db-config');
 const ParsedArtifact = require('../models/parsed-artifact');
 const { caseScope, readInput } = require('../utils/records');
-const { writeEvidence } = require('../services/evidence-storage');
+const { evidencePath, writeEvidence } = require('../services/evidence-storage');
 
 function panchnamaScope(user) {
   return { assignment: { case: caseScope(user) } };
@@ -88,7 +88,7 @@ async function generateReport(req, res) {
     const rendered = await renderReport(record, versionNo, artifacts);
     if (!rendered.bytes) return rendered;
 
-    const filePath = path.join('reports', randomUUID() + '.pdf');
+    const filePath = evidencePath(path.posix.join('reports', randomUUID() + '.pdf'));
     const sha256Hash = createHash('sha256').update(rendered.bytes).digest('hex');
     const report = await tx.report.create({
       data: { panchnamaId: record.id, versionNo, filePath, sha256Hash, generatedBy: req.user.id },

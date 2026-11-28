@@ -6,7 +6,7 @@ const recordId = require('../utils/record-id');
 const prisma = require('../config/db-config');
 const { caseScope, readInput, id, writeRecord } = require('../utils/records');
 const { withAuditActor } = require('../services/audit');
-const { readEvidenceBytes, writeEvidence } = require('../services/evidence-storage');
+const { evidencePath, readEvidenceBytes, writeEvidence } = require('../services/evidence-storage');
 
 async function listSessions(req, res) {
   const input = readInput(req, res, ['panchnamaId']);
@@ -258,7 +258,7 @@ async function uploadScreenshot(req, res) {
   const { sessionId } = input;
   const { sectionId, sequenceNo, sourceUrl } = query.data;
   const sha256Hash = createHash('sha256').update(bytes).digest('hex');
-  const filePath = path.join('screenshots', randomUUID() + '.png');
+  const filePath = evidencePath(path.posix.join('screenshots', randomUUID() + '.png'));
   let result;
   try {
     result = await withAuditActor(req.user.id, async tx => {
